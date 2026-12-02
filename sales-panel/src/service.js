@@ -1,6 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-const url = 'https://uumkzkwcgorkkghhyice.supabase.co';
-const publicKey = 'sb_publishable__bPHlg-431DnoOqXo-lmcg_WvIyOHrE';
+import { supabasePublishableKey, supabaseUrl } from './auth-config.js';
 const commercial = ['aguavaiyo.com', 'www.aguavaiyo.com'].includes(location.hostname);
 const canonicalPath = commercial ? '/admin/ventas/' : new URL('./', location.href).pathname;
 const authRedirect = (commercial ? 'https://aguavaiyo.com' : location.origin) + canonicalPath;
@@ -9,7 +8,7 @@ const authKey = 'vaiyo-auth-' + canonicalPath.replace(/[^a-z0-9]/gi, '');
 export const localDemo = ['127.0.0.1', 'localhost'].includes(location.hostname)
   && new URLSearchParams(location.search).has('demo');
 
-const client = createClient(url, publicKey, {
+const client = createClient(supabaseUrl, supabasePublishableKey, {
   auth: { flowType: 'implicit', storageKey: authKey },
   global: {
     fetch: (input, options = {}) => fetch(input, {
@@ -37,13 +36,28 @@ function result({ data, error }) {
   throw new Error('No se pudo completar la operación. Revisa tu conexión e inténtalo de nuevo.');
 }
 
+async function signIn(identifier, password) {
+  if (identifier.includes('@')) {
+    return result(await client.auth.signInWithPassword({ email: identifier, password })).session;
+  }
+  if (!commercial) throw new Error('Para entrar con usuario abre el panel en aguavaiyo.com.');
+  const response = await fetch('/admin/ventas/acceso', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ alias: identifier, password }),
+    cache: 'no-store',
+  }).catch(() => null);
+  if (!response?.ok) return result({ error: { status: response?.status } });
+  return result(await client.auth.setSession(await response.json())).session;
+}
+
 function liveService() {
   return {
     session: async () => result(await client.auth.getSession()).session,
     authChanges: callback => client.auth.onAuthStateChange(event => {
       if (event === 'SIGNED_OUT') setTimeout(callback, 0);
     }),
-    password: async (email, password) => result(await client.auth.signInWithPassword({ email, password })).session,
+    password: signIn,
     sendLink: async email => result(await client.auth.signInWithOtp({
       email, options: { shouldCreateUser: false, emailRedirectTo: authRedirect },
     })),

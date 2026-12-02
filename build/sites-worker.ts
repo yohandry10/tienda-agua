@@ -2,6 +2,7 @@ import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 import { resendMissingNotifications } from "../lib/sales-mail";
+import { salesLogin, salesLoginPath } from "../lib/vaiyo-login.mjs";
 
 export default {
   // Cron trigger: retries the e-mail of any recent sale that could not be sent.
@@ -9,6 +10,9 @@ export default {
     ctx.waitUntil(resendMissingNotifications());
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    if (new URL(request.url).pathname === salesLoginPath) {
+      return salesLogin(request, env).then(withSecurityHeaders);
+    }
     // Sites injects identity in its private dispatcher. An independent public
     // Worker must never accept those identity headers from arbitrary visitors.
     if ((env as unknown as { VAIYO_EXTERNAL_HOSTING?: string }).VAIYO_EXTERNAL_HOSTING === "true") {

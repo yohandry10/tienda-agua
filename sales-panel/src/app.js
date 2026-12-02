@@ -340,6 +340,11 @@ async function sendLink(button) {
   const form = button.form;
   if (!form.email.reportValidity()) return;
   state.email = form.email.value.trim();
+  if (!/^[^\s@]+@[^\s@]+$/.test(state.email)) {
+    formError(form, 'Escribe tu correo para recibir un enlace.');
+    form.email.focus();
+    return;
+  }
   state.working = true;
   button.disabled = true;
   try {

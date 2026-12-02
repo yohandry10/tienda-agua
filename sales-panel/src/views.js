@@ -53,7 +53,7 @@ export function login(email = '') {
     <section class="signin-content" aria-label="Acceso al panel">
       <h2>Iniciar sesión</h2>
       <form id="login" class="stack">
-        ${label('Correo', input('email', email, 'type="email" autocomplete="username" required maxlength="254"'))}
+        ${label('Usuario o correo', input('email', email, 'type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254"'))}
         ${label('Contraseña', input('password', '', 'type="password" autocomplete="current-password" required'))}
         ${primary('Entrar')}
         ${action('Enviarme un enlace por correo', 'send-link')}
