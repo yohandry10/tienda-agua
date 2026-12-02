@@ -1,0 +1,16 @@
+{
+  "name": "vaiyo-ventas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/app.js --bundle --format=esm --target=es2022 --minify --outfile=../public/admin/ventas/assets/app.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "esbuild": "^0.28.2"
+  }
+}
