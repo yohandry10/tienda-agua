@@ -42,7 +42,8 @@ export function shell(s, content) {
     <nav class="nav" aria-label="Menú principal">${menu}</nav>
   </header>
   <div id="network" class="network" role="status" ${navigator.onLine ? 'hidden' : ''}>Sin conexión. Puedes conservar el borrador y guardar cuando vuelva internet.</div>
-  <main id="main" class="layout" tabindex="-1">${content}</main>`;
+  <main id="main" class="layout" tabindex="-1">${s.pendingSale ? '<div class="callout warning pending"><p>Hay una venta cuyo guardado falta confirmar.</p>' +
+    action('Comprobar guardado', 'check-sale') + (s.route !== 'sale' ? ' ' + link('sale','Abrir venta') : '') + '</div>' : ''}${content}</main>`;
 }
 
 export function login(email = '') {
@@ -101,11 +102,11 @@ function filters(s, advanced) {
 function metrics(rows, previous = null) {
   const { cents, jugs, orders } = sum(rows.filter(row => !row.voided_at));
   const previousCents = previous === null ? null : sum(previous.filter(row => !row.voided_at)).cents;
-  const change = previousCents === null ? '' : '<small>Período anterior: ' + money(previousCents) + '</small>';
+  const change = previousCents === null ? '' : '<small>Período anterior completo: ' + money(previousCents) + '</small>';
   return `<dl class="metrics">
     <div><dt>Ingresos por ventas</dt><dd>${money(cents)}</dd>${change}</div>
     <div><dt>Pedidos</dt><dd>${orders}</dd></div>
-    <div><dt>Bidones vendidos</dt><dd>${jugs}</dd></div>
+    <div><dt>Bidones nuevos</dt><dd>${jugs}</dd></div>
     <div><dt>Por pedido</dt><dd>${money(orders ? Math.round(cents / orders) : 0)}</dd></div>
   </dl>`;
 }
@@ -249,7 +250,7 @@ export function summaryForm(s) {
       <section class="daily-base" aria-label="Ventas individuales ya registradas">
         <h2>Ventas individuales ya registradas</h2><p>${s.daily.loading ? 'Consultando…' : s.daily.error
           ? esc(s.daily.error) : s.daily.individual.orders + (s.daily.individual.orders === 1 ? ' pedido · ' : ' pedidos · ')
-            + s.daily.individual.jugs + (s.daily.individual.jugs === 1 ? ' bidón · ' : ' bidones · ') + money(s.daily.individual.cents)}</p>
+            + s.daily.individual.jugs + (s.daily.individual.jugs === 1 ? ' bidón nuevo · ' : ' bidones nuevos · ') + money(s.daily.individual.cents)}</p>
         ${s.daily.error ? action('Volver a consultar', 'refresh-daily') : ''}
         ${d.id && s.user.role !== 'admin' ? '<p>El administrador puede corregir este resumen.</p>' : ''}
       </section>
@@ -257,7 +258,7 @@ export function summaryForm(s) {
       <p id="mode-help" class="muted"></p>
       <div class="fields">
         ${label('Cantidad de pedidos', input('orders', d.orders, 'type="number" inputmode="numeric" min="0" max="1000000" required'))}
-        ${label('Cantidad de bidones', input('jugs', d.jugs, 'type="number" inputmode="numeric" min="0" max="1000000" required'))}
+        ${label('Cantidad de bidones nuevos', input('jugs', d.jugs, 'type="number" inputmode="numeric" min="0" max="1000000" required'))}
         ${label('Ingresos (S/)', input('amount', d.amount, 'inputmode="decimal" placeholder="0.00" required'))}
       </div>
       ${label('Observaciones (opcional)', '<textarea name="notes" rows="2" maxlength="500">' + esc(d.notes) + '</textarea>')}

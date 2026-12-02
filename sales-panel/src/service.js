@@ -1,7 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 const url = 'https://uumkzkwcgorkkghhyice.supabase.co';
 const publicKey = 'sb_publishable__bPHlg-431DnoOqXo-lmcg_WvIyOHrE';
-const authKey = 'vaiyo-auth-' + location.pathname.replace(/[^a-z0-9]/gi, '');
+const commercial = ['aguavaiyo.com', 'www.aguavaiyo.com'].includes(location.hostname);
+const canonicalPath = commercial ? '/admin/ventas/' : new URL('./', location.href).pathname;
+const authRedirect = (commercial ? 'https://aguavaiyo.com' : location.origin) + canonicalPath;
+const authKey = 'vaiyo-auth-' + canonicalPath.replace(/[^a-z0-9]/gi, '');
 
 export const localDemo = ['127.0.0.1', 'localhost'].includes(location.hostname)
   && new URLSearchParams(location.search).has('demo');
@@ -24,7 +27,11 @@ function result({ data, error }) {
   if (error.code === '23514' || error.code === '22P02' || error.code === '22003') {
     throw new Error('Revisa los valores que ingresaste.');
   }
-  if (error.code === 'P0001' || error.code === '42501') throw new Error(error.message);
+  if (error.code === 'P0001' || error.code === '42501') {
+    const failure = new Error(error.message);
+    failure.rolledBack = !error.message.startsWith('Esta solicitud ya se utilizó');
+    throw failure;
+  }
   if (error.status === 400 || error.status === 401) throw new Error('Verifica los datos de acceso e inténtalo de nuevo.');
   if (error.status === 429) throw new Error('Has hecho varios intentos. Espera un momento y vuelve a intentar.');
   throw new Error('No se pudo completar la operación. Revisa tu conexión e inténtalo de nuevo.');
@@ -38,7 +45,7 @@ function liveService() {
     }),
     password: async (email, password) => result(await client.auth.signInWithPassword({ email, password })).session,
     sendLink: async email => result(await client.auth.signInWithOtp({
-      email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname },
+      email, options: { shouldCreateUser: false, emailRedirectTo: authRedirect },
     })),
     logout: async () => {
       const { error } = await client.auth.signOut({ scope: 'local' });
@@ -49,6 +56,8 @@ function liveService() {
     profile: async id => result(await client.from('profiles').select('*').eq('id', id).eq('active', true).maybeSingle()),
     catalog: async () => result(await client.from('products').select('*').order('name')),
     staff: async () => result(await client.from('profiles').select('id,name,role,active').order('name')),
+    sale: async id => result(await client.from('ledger').select('*').eq('kind', 'sale').eq('id', id).maybeSingle()),
+    receipt: async request => result(await client.rpc('sale_receipt', { p_request: request })),
     rows: async (from, to) => {
       const rows = [];
       const pageSize = 500;
@@ -69,6 +78,8 @@ function liveService() {
 
 function demoService() {
   const key = 'vaiyo-demo-v1';
+  const loseResponse = new URLSearchParams(location.search).has('dropResponse');
+  let lostRequest;
   const user = { id: 'demo-admin', name: 'Equipo Vaiyo', role: 'admin', active: true };
   const initial = {
     catalog: [
@@ -83,11 +94,27 @@ function demoService() {
   const read = () => JSON.parse(localStorage.getItem(key) ?? 'null') ?? structuredClone(initial);
   const write = data => localStorage.setItem(key, JSON.stringify(data));
   const error = message => { throw new Error(message); };
+  const recoveryCall = async (action, id, payload) => {
+    const response = await fetch('/__recovery', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, id, payload }) });
+    if (!response.ok) error('No respondió la comprobación de PostgreSQL.');
+    return response.json();
+  };
   return {
     session: async () => ({ user }), authChanges: () => {},
     logout: async () => {}, profile: async () => user,
-    catalog: async () => read().catalog, staff: async () => [user],
+    catalog: async () => loseResponse
+      ? [{ id: '00000000-0000-4000-9000-000000000932', name: 'Bidón QA', price_cents: 1200, is_jug: true, active: true }]
+      : read().catalog,
+    staff: async () => [user],
+    sale: async id => read().rows.find(row => row.id === id),
+    receipt: async request => {
+      if (lostRequest === request) error('No se pudo comprobar el guardado.');
+      if (loseResponse) return recoveryCall('receipt', request);
+      return read().requests[request] ?? null;
+    },
     rows: async (from, to) => {
+      if (loseResponse) return recoveryCall('rows', null, { from, to });
       const { rows } = read();
       return rows.filter(row => row.day >= from && row.day <= to).map(row => {
         if (row.mode !== 'target') return row;
@@ -104,6 +131,14 @@ function demoService() {
     },
     change: async (action, data, request) => {
       if (!navigator.onLine) error('Sin conexión. Conserva el borrador y vuelve a intentar.');
+      if (loseResponse && action === 'sale') {
+        try {
+          return await recoveryCall(action, request, data);
+        } catch {
+          lostRequest = request;
+          error('La respuesta de la venta no llegó.');
+        }
+      }
       const db = read();
       if (db.requests[request]) return db.requests[request];
       const id = data.id || crypto.randomUUID();

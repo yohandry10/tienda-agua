@@ -130,6 +130,7 @@ details[open] summary { margin-bottom: .6rem; }
 .daily-base h2 { font-size: 1.04rem; margin-bottom: .28rem; }
 .daily-base .button { margin-top: .55rem; }
 .callout { margin-bottom: .85rem; }
+.pending { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .metrics + .callout { margin-top: 1rem; }
 .warning, .network { background: #fff3dc; color: #713b12; border-color: #e8cb97; }
 .network { text-align: center; padding: .55rem 1rem; font-size: .94rem; }

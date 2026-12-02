@@ -21,6 +21,7 @@ const blankSummary = (day = today(), channel = 'whatsapp') => ({
   request: crypto.randomUUID(), day, channel, mode: 'additional', orders: '', jugs: '', amount: '', notes: '',
 });
 const draftKey = () => 'vaiyo-draft-' + state.user.id;
+const receiptKey = () => 'vaiyo-pending-sale-' + state.user.id;
 const fieldValues = form => Object.fromEntries(new FormData(form));
 
 function showNotice(message) {
@@ -58,6 +59,65 @@ function restoreDraft() {
   return blankSale();
 }
 
+function rememberPending({ request, id, version, day }) {
+  state.pendingSale = { request, id, version, day };
+  try { localStorage.setItem(receiptKey(), JSON.stringify(state.pendingSale)); } catch { /* stays in memory */ }
+}
+
+function readPending() {
+  try { return JSON.parse(localStorage.getItem(receiptKey()) ?? 'null'); } catch { return null; }
+}
+
+function forgetPending(request) {
+  if (state.pendingSale?.request !== request) return;
+  state.pendingSale = null;
+  try {
+    localStorage.removeItem(receiptKey());
+    if (JSON.parse(localStorage.getItem(draftKey()) ?? 'null')?.request === request) {
+      localStorage.removeItem(draftKey());
+    }
+  } catch { /* successful server receipt remains the source of truth */ }
+}
+
+async function recoverSale({ explain = false } = {}) {
+  const pending = state.pendingSale;
+  if (!pending) return false;
+  try {
+    const id = await service.receipt(pending.request);
+    if (!state.user || state.pendingSale !== pending) return false;
+    if (id) {
+      forgetPending(pending.request);
+      if (state.sale?.request === pending.request) state.sale = null;
+      if (pending.day) state.filters = { ...emptyFilters(), period: 'date', from: pending.day, to: pending.day };
+      showNotice('Venta guardada. Recuperamos la confirmación.');
+      return true;
+    }
+    if (explain) showNotice('Aún no hay confirmación. Abre la venta y vuelve a intentar con la misma solicitud.');
+  } catch {
+    if (explain) showNotice('No pudimos comprobar el guardado. Vuelve a intentar cuando tengas conexión.');
+    return null;
+  }
+  return false;
+}
+
+function saleFromRow(row) {
+  return { ...blankSale(), ...row, version: row.updated_at, time: time(row.occurred_at),
+    items: row.items.map(item => ({ ...item, quantity: String(item.quantity), price: centsInput(item.unit_cents) })) };
+}
+
+async function openSaleDraft() {
+  const pending = state.pendingSale;
+  if (!pending) return restoreDraft();
+  if (state.sale?.request === pending.request) return state.sale;
+  if (pending.id) {
+    const row = await service.sale(pending.id);
+    if (!row) throw new Error('La venta pendiente no está disponible. Comprueba si se guardó antes de continuar.');
+    return { ...saleFromRow(row), ...pending };
+  }
+  const draft = restoreDraft();
+  return { ...(draft.request === pending.request ? draft : blankSale()), ...pending };
+}
+
 function render(focus = false) {
   if (!state.ready) {
     app.innerHTML = '<main id="main" class="loading">Abriendo Ventas Vaiyo…</main>';
@@ -90,9 +150,17 @@ async function go(value, { preserve = false, updateUrl = true } = {}) {
   if (!state.user || state.working) return;
   const route = value === 'void' && state.void ? value : validateRoute(value);
   if (state.route === 'sale' && state.sale && !state.sale.id) storeDraft();
+  if (!preserve && route === 'sale') {
+    try {
+      state.sale = await openSaleDraft();
+      if (!state.user) return;
+    } catch (error) {
+      showNotice(error.message);
+      return;
+    }
+  }
   state.route = route;
   if (updateUrl && location.hash !== '#' + route) history.pushState(null, '', '#' + route);
-  if (!preserve && route === 'sale') state.sale = restoreDraft();
   if (!preserve && route === 'summary') state.summary = blankSummary();
   if (route === 'home' || route === 'summary' || route === 'sale' || route === 'settings' || route === 'void') window.scrollTo(0, 0);
   if (route === 'summary') {
@@ -212,12 +280,14 @@ async function establish(session, { feedback = true } = {}) {
     if (!profile) throw new Error('Esta cuenta no tiene permiso para entrar. Contacta al administrador.');
     const [products, staff] = await Promise.all([service.catalog(), service.staff()]);
     state.user = profile;
+    state.pendingSale = readPending();
     state.products = products;
     state.staff = staff;
     state.filters = emptyFilters();
     state.loginError = '';
     state.ready = true;
-    await go(location.hash.slice(1) || 'home', { updateUrl: false });
+    const recovered = await recoverSale();
+    await go(recovered ? 'history' : (location.hash.slice(1) || 'home'), { updateUrl: recovered === true });
     return true;
   } catch (error) {
     if (feedback) state.loginError = error.message;
@@ -232,7 +302,7 @@ function clearSession() {
   reportSequence++;
   dailySequence++;
   Object.assign(state, { user: null, rows: [], products: [], staff: [], sale: null,
-    summary: null, daily: null, product: null, void: null, loginError: '',
+    summary: null, daily: null, product: null, void: null, loginError: '', pendingSale: null,
     email: '', ready: true, working: false });
   notice.textContent = '';
   history.replaceState(null, '', location.pathname + location.search);
@@ -260,8 +330,8 @@ function openRow(id, voiding = false) {
     state.summary = blankSummary(row.day, row.channel);
     go('summary', { preserve: true });
   } else {
-    state.sale = { ...blankSale(), ...row, version: row.updated_at, time: time(row.occurred_at),
-      items: row.items.map(item => ({ ...item, quantity: String(item.quantity), price: centsInput(item.unit_cents) })) };
+    if (state.pendingSale) return go('sale');
+    state.sale = saleFromRow(row);
     go('sale', { preserve: true });
   }
 }
@@ -299,6 +369,9 @@ async function command(button) {
       break;
     case 'refresh': await loadReports(); break;
     case 'refresh-daily': await loadDaily(); break;
+    case 'check-sale':
+      if (await recoverSale({ explain: true })) await go('history');
+      break;
     case 'clear-filters': state.filters = emptyFilters(); await loadReports(); break;
     case 'export': download(); break;
     case 'edit-row': openRow(id); break;
@@ -396,8 +469,22 @@ async function saveSale(form) {
     throw new Error('Elige un producto y revisa su precio.');
   }
   if (new Set(lines.map(item => item.product_id)).size !== lines.length) throw new Error('Agrupa en una línea las unidades del mismo producto.');
-  await service.change('sale', { id, version, day, time, channel, payment, customer, district, notes, items: lines }, request);
-  try { localStorage.removeItem(draftKey()); } catch { /* the server has already saved the sale */ }
+  rememberPending(state.sale);
+  try {
+    await service.change('sale', { id, version, day, time, channel, payment, customer, district, notes, items: lines }, request);
+  } catch (error) {
+    const recovered = await recoverSale();
+    if (!recovered) {
+      if (recovered === false && error.rolledBack) {
+        state.pendingSale = null;
+        try { localStorage.removeItem(receiptKey()); } catch { /* the server rejected the write */ }
+        throw error;
+      }
+      render();
+      throw new Error(error.message + ' Conservamos la solicitud para comprobar el guardado o reintentar.');
+    }
+  }
+  forgetPending(request);
   state.sale = null;
   if (day !== today() && !id) state.filters = { ...emptyFilters(), period: 'date', from: day, to: day };
   return { route: id || day !== today() ? 'history' : 'home', message: id ? 'Corrección guardada.' : 'Venta guardada.' };
@@ -489,7 +576,7 @@ app.addEventListener('submit', async event => {
     if (result.message) showNotice(result.message);
     if (result.route) await go(result.route);
   } catch (error) {
-    formError(form, error.message);
+    formError(document.getElementById(form.id) ?? form, error.message);
   } finally {
     state.working = false;
     submit.disabled = form.id === 'summary' && Boolean(state.daily?.error);

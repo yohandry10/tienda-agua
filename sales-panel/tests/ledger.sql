@@ -50,6 +50,8 @@ begin
   first_id := public.change_ledger(request,'sale',payload);
   second_id := public.change_ledger(request,'sale',payload);
   assert first_id = second_id, 'Reintento no devolvió la misma venta';
+  assert public.sale_receipt(request) = first_id, 'Falta comprobante autenticado de la venta';
+  assert public.sale_receipt(gen_random_uuid()) is null, 'Solicitud inexistente con comprobante';
   assert (select amount_cents = 10030 and jugs = 10 and jsonb_array_length(items)=2
     and day = date '2026-11-29' and occurred_at = '2026-11-30 04:59:00+00'::timestamptz
     from public.ledger where id = first_id), 'Total, productos o zona incorrectos';
